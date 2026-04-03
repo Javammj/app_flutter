@@ -1,92 +1,197 @@
 import 'package:flutter/material.dart';
-import '../modelos/usuario.dart';
-import '../servicios/servicio_chat.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class PantallaChat extends StatefulWidget {
-  final Conversacion conversacion;
-  final Usuario usuarioActual;
+  final String idConversacion;
 
-  const PantallaChat({
-    super.key,
-    required this.conversacion,
-    required this.usuarioActual,
-  });
+  const PantallaChat({super.key, required this.idConversacion});
 
   @override
   State<PantallaChat> createState() => _PantallaChatState();
 }
 
 class _PantallaChatState extends State<PantallaChat> {
-  final controladorMensaje = TextEditingController();
+  final textoCtrl = TextEditingController();
+  final scrollCtrl = ScrollController();
 
-  void enviarMensaje() {
-    if (controladorMensaje.text.trim().isEmpty) return;
+  List<dynamic> mensajes = [];
+  bool cargando = true;
+  late RealtimeChannel canal;
 
-    final mensaje = Mensaje(
-      idRemitente: widget.usuarioActual.id,
-      texto: controladorMensaje.text.trim(),
-      fecha: DateTime.now(),
-    );
+  @override
+  void initState() {
+    super.initState();
+    cargarMensajes();
+    escucharMensajes();
+    marcarComoLeido();
+  }
 
-    ServicioChat.enviarMensaje(widget.conversacion, mensaje);
+  @override
+  void dispose() {
+    canal.unsubscribe();
+    scrollCtrl.dispose();
+    textoCtrl.dispose();
+    super.dispose();
+  }
 
-    controladorMensaje.clear();
-    setState(() {});
+  Future<void> cargarMensajes() async {
+    try {
+      final data = await Supabase.instance.client
+          .from('mensajes')
+          .select()
+          .eq('id_conversacion', widget.idConversacion)
+          .order('fecha_envio', ascending: true);
+
+      setState(() {
+        mensajes = data;
+        cargando = false;
+      });
+
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (scrollCtrl.hasClients) {
+          scrollCtrl.jumpTo(scrollCtrl.position.maxScrollExtent);
+        }
+      });
+    } catch (e) {
+      print("ERROR CARGAR MENSAJES: $e");
+    }
+  }
+
+  void escucharMensajes() {
+    canal = Supabase.instance.client
+        .channel('chat-${widget.idConversacion}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'mensajes',
+          callback: (payload) {
+            final nuevo = payload.newRecord;
+
+            if (nuevo['id_conversacion'] == widget.idConversacion) {
+              setState(() => mensajes.add(nuevo));
+
+              Future.delayed(const Duration(milliseconds: 100), () {
+                if (scrollCtrl.hasClients) {
+                  scrollCtrl.jumpTo(scrollCtrl.position.maxScrollExtent);
+                }
+              });
+
+              marcarComoLeido();
+            }
+          },
+        )
+        .subscribe();
+  }
+
+  Future<void> marcarComoLeido() async {
+    final uid = Supabase.instance.client.auth.currentUser!.id;
+
+    final conv = await Supabase.instance.client
+        .from('conversaciones')
+        .select()
+        .eq('id', widget.idConversacion)
+        .single();
+
+    final esComprador = conv['id_comprador'] == uid;
+
+    await Supabase.instance.client
+        .from('conversaciones')
+        .update({
+          esComprador
+              ? 'comprador_tiene_nuevos'
+              : 'vendedor_tiene_nuevos': false,
+        })
+        .eq('id', widget.idConversacion);
+  }
+
+  Future<void> enviarMensaje() async {
+    final texto = textoCtrl.text.trim();
+    if (texto.isEmpty) return;
+
+    final uid = Supabase.instance.client.auth.currentUser!.id;
+
+    textoCtrl.clear();
+
+    try {
+      await Supabase.instance.client.from('mensajes').insert({
+        'id_conversacion': widget.idConversacion,
+        'id_remitente': uid,
+        'texto': texto,
+      });
+
+      final conv = await Supabase.instance.client
+          .from('conversaciones')
+          .select()
+          .eq('id', widget.idConversacion)
+          .single();
+
+      final esComprador = conv['id_comprador'] == uid;
+
+      await Supabase.instance.client
+          .from('conversaciones')
+          .update({
+            'ultima_actualizacion': DateTime.now().toIso8601String(),
+            'comprador_tiene_nuevos': !esComprador,
+            'vendedor_tiene_nuevos': esComprador,
+          })
+          .eq('id', widget.idConversacion);
+
+    } catch (e) {
+      print("ERROR ENVIAR MENSAJE: $e");
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Error al enviar mensaje")),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final otro = widget.conversacion.otroUsuario(widget.usuarioActual.id);
-
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text("Chat con ${otro.nombre}"),
-            Text(
-              "Producto: ${widget.conversacion.producto.nombre}",
-              style: const TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-      ),
+      appBar: AppBar(title: const Text("Chat")),
       body: Column(
         children: [
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(12),
-              children: widget.conversacion.mensajes.map((m) {
-                final esMio = m.idRemitente == widget.usuarioActual.id;
+            child: cargando
+                ? const Center(child: CircularProgressIndicator())
+                : ListView.builder(
+                    controller: scrollCtrl,
+                    itemCount: mensajes.length,
+                    itemBuilder: (context, i) {
+                      final m = mensajes[i];
+                      final soyYo = m['id_remitente'] ==
+                          Supabase.instance.client.auth.currentUser!.id;
 
-                return Align(
-                  alignment:
-                      esMio ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: esMio ? Colors.blue[200] : Colors.grey[300],
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(m.texto),
+                      return Align(
+                        alignment:
+                            soyYo ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          margin: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: soyYo ? Colors.blue : Colors.grey[300],
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            m['texto'],
+                            style: TextStyle(
+                              color: soyYo ? Colors.white : Colors.black,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              }).toList(),
-            ),
           ),
 
-          const Divider(height: 1),
-
-          Padding(
-            padding: const EdgeInsets.all(8),
+          SafeArea(
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
-                    controller: controladorMensaje,
+                    controller: textoCtrl,
                     decoration: const InputDecoration(
                       hintText: "Escribe un mensaje...",
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12),
                     ),
                   ),
                 ),
@@ -102,3 +207,4 @@ class _PantallaChatState extends State<PantallaChat> {
     );
   }
 }
+

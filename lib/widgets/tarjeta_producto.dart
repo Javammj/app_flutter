@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import '../modelos/producto.dart';
 
@@ -20,7 +19,7 @@ class TarjetaProducto extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
         child: Row(
           children: [
-            producto.imagen.isEmpty
+            producto.imagenUrl.isEmpty
                 ? const SizedBox(
                     width: 90,
                     height: 90,
@@ -28,40 +27,35 @@ class TarjetaProducto extends StatelessWidget {
                   )
                 : ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.file(
-                      File(producto.imagen),
+                    child: Image.network(
+                      producto.imagenUrl,
                       width: 90,
                       height: 90,
                       fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => const Icon(Icons.error, size: 40),
                     ),
                   ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 16),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      producto.nombre,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    producto.nombre,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
                     ),
-                    Text(producto.descripcion),
-                    Text(
-                      producto.disponible
-                          ? "\$${producto.precio}"
-                          : "AGOTADO",
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: producto.disponible ? Colors.green : Colors.red,
-                      ),
+                  ),
+                  Text(producto.descripcion),
+                  Text(
+                    '\$${producto.precio}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: Colors.green,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
