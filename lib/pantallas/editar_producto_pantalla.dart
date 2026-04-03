@@ -127,19 +127,23 @@ class _PantallaEditarProductoState extends State<PantallaEditarProducto> {
 
     if (confirmar != true) return;
 
+    setState(() => cargando = true);
+
     try {
       await Supabase.instance.client
           .from('productos')
           .delete()
           .eq('id', widget.producto['id']);
 
+      setState(() => cargando = false);
       Navigator.pop(context, true);
 
     } catch (e) {
+      setState(() => cargando = false);
       print("ERROR ELIMINAR PRODUCTO: $e");
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Error al eliminar producto")),
+          SnackBar(content: Text("Error al eliminar producto: $e")),
         );
       }
     }
